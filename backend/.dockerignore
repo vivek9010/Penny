@@ -1,3 +1,7 @@
 .venv
 __pycache__
 .env
+
+.venv-local
+*.pyc
+.pytest_cache

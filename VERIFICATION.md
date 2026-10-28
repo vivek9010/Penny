@@ -1,21 +1,16 @@
-# Step 1 verification
+# Verification — 2026-10-28
 
-Verified on 2026-10-28:
+- Existing PostgreSQL data backed up before schema work; original SQL backup untouched.
+- Initial Git baseline created; secrets, Python environments and SQL dumps ignored.
+- Migration 0004 applied to existing database successfully. Original user/workspace preserved.
+- TypeScript + Vite build passed, including Docker frontend build.
+- Groq GPT-OSS 120B authentication/inference and strict structured category response verified using synthetic data only.
+- Integration suite passed 42 HTTP checks plus assertions for exact decimal totals, authorization, foreign category rejection, read-only viewers, sessions/logout, CSRF origin rejection, budgets, refunds/transfers, separate currencies, idempotent CSV import, invalid CSV rejection, exports and invitations. Uses a separate temporary PostgreSQL database, removed after tests.
+- Browser sign-in, automatic Groq categorization, expense save, accurate dashboard update, and persistence after loading the packaged app on port 8080 verified with a disposable QA account.
+- No browser warnings/errors captured during packaged-app verification.
 
-- Frontend dependencies installed; pnpm lockfile recorded. esbuild explicitly allowed to run its package build script.
-- TypeScript checking and Vite production build passed.
-- Backend dependencies installed in a project virtual environment; resolved versions recorded in requirements-lock.txt.
-- Python compilation passed for application and migration modules.
-- Alembic generated PostgreSQL SQL for the initial migration successfully. This also imported SQLAlchemy models successfully.
-- Frontend HTTP request returned 200.
-- API health request through the Vite proxy returned status=ok and database=not_configured.
-- Browser confirmed the overview renders and Setup navigation shows API Connected and PostgreSQL Not configured.
-- Screenshot saved as preview.png.
+Limitations: no comprehensive accessibility matrix, external security audit, real-world categorization accuracy benchmark, or public deployment validation. See README for deployment requirements and scope.
 
-Not verified:
-
-- Docker Compose execution and migration against a live PostgreSQL database: Docker was not available on the command path.
-- Database persistence and expense operations: no transaction endpoints are part of this milestone.
-- Full responsive/accessibility test matrix and production security audit.
-
-Local preview services were started at ports 5173 (frontend) and 8000 (API). Restart instructions are in README.md if those sessions end.
+- Packaged UI budget save verified: 1000.00 budget minus 125.50 spending = 874.50 remaining.
+- Browser QA account, workspace, expense, budget and session records removed after verification. Original database retained 1 user, 1 workspace, 0 transactions.
+- Final API and frontend builds passed; integration suite passed again after category provenance changes.

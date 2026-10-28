@@ -200,6 +200,8 @@ class Category(Base):
 
 
 class Transaction(Base):
+    category_source: Mapped[str] = mapped_column(String(20), default="manual", server_default="manual")
+    import_key: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     __tablename__ = "transactions"
 
     __table_args__ = (
@@ -263,3 +265,28 @@ class Transaction(Base):
         server_default=func.now(),
         nullable=False,
     )
+
+
+class Budget(Base):
+    __tablename__ = "budgets"
+    __table_args__ = (UniqueConstraint("workspace_id", "category_id", "month", "currency"), CheckConstraint("amount > 0"), ForeignKeyConstraint(["category_id", "workspace_id"], ["categories.id", "categories.workspace_id"]),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    category_id: Mapped[uuid.UUID]
+    month: Mapped[str] = mapped_column(String(7))
+    currency: Mapped[str] = mapped_column(String(3))
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+
+class MerchantRule(Base):
+    __tablename__ = "merchant_rules"
+    __table_args__ = (UniqueConstraint("workspace_id", "merchant"), ForeignKeyConstraint(["category_id", "workspace_id"], ["categories.id", "categories.workspace_id"]),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    merchant: Mapped[str] = mapped_column(String(200))
+    category_id: Mapped[uuid.UUID]
+
+class LoginSession(Base):
+    __tablename__ = "login_sessions"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

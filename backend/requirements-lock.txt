@@ -1,7 +1,12 @@
 alembic==1.15.2
 annotated-types==0.8.0
 anyio==4.15.1
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.1.0
+cffi==2.1.1
 click==8.5.0
+dnspython==2.9.0
+email_validator==2.2.0
 fastapi==0.115.12
 greenlet==3.5.6
 h11==0.16.0
@@ -10,11 +15,12 @@ Mako==1.4.3
 MarkupSafe==3.0.4
 psycopg==3.2.9
 psycopg-binary==3.2.9
+pycparser==3.12
 pydantic==2.14.1
 pydantic_core==2.50.1
+PyJWT==2.10.1
 SQLAlchemy==2.0.40
 starlette==0.46.2
 typing-inspection==0.4.4
 typing_extensions==4.16.0
-tzdata==2026.5
 uvicorn==0.34.2
