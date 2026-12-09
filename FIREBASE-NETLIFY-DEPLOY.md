@@ -22,11 +22,11 @@ The current SQL-compatibility adapter evaluates some filters in the API, so a co
 
 ## Netlify frontend and free API service
 
-Netlify hosts the static frontend. The full app also needs the FastAPI backend; an API running on a developer's computer at `localhost` cannot serve a public Netlify site. The `render.yaml` Blueprint is prepared for a free Docker web service, which stores app data in Firestore rather than on its ephemeral disk. Free services may sleep when idle, so the first request can be delayed. See [Render's free service limits](https://render.com/docs/free).
+Netlify hosts the static frontend. The full app also needs the FastAPI backend; an API running on a developer's computer at `localhost` cannot serve a public Netlify site. The `render.yaml` Blueprint deploys the API as a native Python service, so Docker Desktop and your PC do not need to stay on. Penny stores app data in Firestore, not on Render's ephemeral disk. Render's free services sleep after 15 idle minutes and can take about a minute to wake. See [Render's free service limits](https://render.com/docs/free).
 
 To deploy:
 
-1. Push this repository to a Git provider and connect it to Render. Create the service from `render.yaml` and leave its plan as `free`.
+1. Connect this repository to Render and create the service from `render.yaml`. It uses the native Python runtime and the free plan; it does not build or run Docker.
 2. In the Render API service settings, add the supplied Firebase Admin JSON as a secret file named `firebase-adminsdk.json`. Never commit it or expose it as a frontend variable.
 3. Set `ALLOWED_ORIGINS` and `APP_BASE_URL` to the Netlify site's exact HTTPS origin. Keep `COOKIE_SECURE=true`. Add an SMTP provider only if production password-reset emails are needed; without SMTP, recovery mail is disabled.
 4. Connect the repository to Netlify. Set `PENNY_API_ORIGIN` to the HTTPS Render service URL (no trailing slash). Netlify's build creates its `/api/*` proxy without editing tracked config.
