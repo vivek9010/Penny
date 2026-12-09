@@ -1,5 +1,6 @@
 services:
   db:
+    profiles: ["legacy-db"]
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: penny
@@ -12,19 +13,37 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:8025:8025"
   
   api:
     build: ./backend
     environment:
-      DATABASE_URL: postgresql+psycopg://penny:${POSTGRES_PASSWORD}@db:5432/penny
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-expense-tracker-dbf30}
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase-adminsdk.json
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      APP_BASE_URL: ${APP_BASE_URL:-http://127.0.0.1:8080}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-noreply@penny.local}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
     ports:
       - "127.0.0.1:8000:8000"
+    volumes:
+      - type: bind
+        source: ${FIREBASE_ADMIN_KEY_PATH:?Set FIREBASE_ADMIN_KEY_PATH in .env}
+        target: /run/secrets/firebase-adminsdk.json
+        read_only: true
     depends_on:
-      db:
-        condition: service_healthy
+      mailpit:
+        condition: service_started
   web:
     build: ./frontend
     ports:

@@ -1,0 +1,8 @@
+import {useEffect,useState} from 'react';
+export function Plot({kind,labels,values,currency}:{kind:'pie'|'bar'|'horizontal';labels:string[];values:(string|number)[];currency:string}){
+ const [url,setUrl]=useState(''),[error,setError]=useState(''),[dark,setDark]=useState(document.documentElement.dataset.colorMode==='dark');
+ useEffect(()=>{const observer=new MutationObserver(()=>setDark(document.documentElement.dataset.colorMode==='dark'));observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-color-mode']});return ()=>observer.disconnect()},[]);
+ const payload=JSON.stringify({kind,labels,values:values.map(Number),currency,dark});
+ useEffect(()=>{const controller=new AbortController();let objectUrl='';setUrl('');setError('');fetch('/api/charts/render',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Penny-Request':'1'},body:payload,signal:controller.signal}).then(async r=>{if(!r.ok)throw new Error('Chart could not load. Refresh to retry.');return r.blob()}).then(blob=>{if(!controller.signal.aborted){objectUrl=URL.createObjectURL(blob);setUrl(objectUrl)}}).catch(e=>{if(!controller.signal.aborted)setError(e.message)});return ()=>{controller.abort();if(objectUrl)URL.revokeObjectURL(objectUrl)}},[payload]);
+ return <div>{error?<p role="alert">{error}</p>:url?<img src={url} alt={`${kind} chart of ${labels.length} values in ${currency}. Exact values below.`} style={{width:'100%',height:'auto'}}/>:<p role="status">Rendering chart…</p>}<details><summary>View exact chart data</summary>{labels.map((label,i)=><div className="status-row" key={i}><span>{label}</span><strong>{currency} {Number(values[i]).toLocaleString('en-IN',{maximumFractionDigits:2})}</strong></div>)}</details></div>
+}

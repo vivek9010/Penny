@@ -1,0 +1,128 @@
+# This schema mirrors the application's PostgreSQL tables. Alembic remains the
+# source of truth for physical DDL and check constraints; Firebase Data Connect
+# is configured in COMPATIBLE mode. Review SQL Connect's migration plan before
+# deploying because indexes and constraints are part of the app's data model.
+# Foreign keys are intentionally represented as UUID columns, not @ref fields:
+# Data Connect references choose cascade/set-null delete behavior, while Penny's
+# existing database includes RESTRICT constraints that must keep their behavior.
+
+type User @table(name: "users") {
+  id: UUID! @col(name: "id")
+  email: String! @col(name: "email", dataType: "varchar(320)") @unique(indexName: "users_email_key")
+  passwordHash: String! @col(name: "password_hash", dataType: "varchar(255)")
+  emailVerifiedAt: Timestamp @col(name: "email_verified_at")
+  currency: String! @col(name: "currency", dataType: "varchar(3)")
+}
+
+type Workspace @table(name: "workspaces") {
+  id: UUID! @col(name: "id")
+  name: String! @col(name: "name", dataType: "varchar(120)")
+  workspaceType: String! @col(name: "workspace_type", dataType: "varchar(16)")
+  createdByUserId: UUID! @col(name: "created_by_user_id")
+  createdAt: Timestamp! @col(name: "created_at") @default(sql: "now()")
+}
+
+type WorkspaceMembership @table(name: "workspace_memberships") @unique(fields: ["workspaceId", "userId"], indexName: "uq_workspace_membership") {
+  id: UUID! @col(name: "id")
+  workspaceId: UUID! @col(name: "workspace_id")
+  userId: UUID! @col(name: "user_id")
+  role: String! @col(name: "role", dataType: "varchar(16)")
+  joinedAt: Timestamp! @col(name: "joined_at") @default(sql: "now()")
+}
+
+type WorkspaceInvitation @table(name: "workspace_invitations") {
+  id: UUID! @col(name: "id")
+  workspaceId: UUID! @col(name: "workspace_id")
+  invitedEmail: String! @col(name: "invited_email", dataType: "varchar(320)")
+  tokenHash: String! @col(name: "token_hash", dataType: "varchar(128)") @unique(indexName: "workspace_invitations_token_hash_key")
+  role: String! @col(name: "role", dataType: "varchar(16)")
+  invitedByUserId: UUID! @col(name: "invited_by_user_id")
+  expiresAt: Timestamp! @col(name: "expires_at")
+  acceptedAt: Timestamp @col(name: "accepted_at")
+  createdAt: Timestamp! @col(name: "created_at") @default(sql: "now()")
+}
+
+type Category @table(name: "categories") @unique(fields: ["workspaceId", "name"], indexName: "uq_category_workspace_name") @unique(fields: ["id", "workspaceId"], indexName: "uq_categories_id_workspace") @index(fields: ["workspaceId"], name: "ix_categories_workspace_id") {
+  id: UUID! @col(name: "id")
+  name: String! @col(name: "name", dataType: "varchar(80)")
+  workspaceId: UUID! @col(name: "workspace_id")
+  createdByUserId: UUID! @col(name: "created_by_user_id")
+}
+
+type CategoryFavorite @table(name: "category_favorites", key: ["userId", "workspaceId", "categoryId"]) {
+  userId: UUID! @col(name: "user_id")
+  workspaceId: UUID! @col(name: "workspace_id")
+  categoryId: UUID! @col(name: "category_id")
+}
+
+type Transaction @table(name: "transactions") @index(fields: ["workspaceId"], name: "ix_transactions_workspace_id") {
+  id: UUID! @col(name: "id")
+  categoryId: UUID @col(name: "category_id")
+  amount: Float! @col(name: "amount", dataType: "numeric(14,2)")
+  currency: String! @col(name: "currency", dataType: "varchar(3)") @default(value: "INR")
+  date: Date! @col(name: "date")
+  merchant: String! @col(name: "merchant", dataType: "varchar(200)")
+  description: String! @col(name: "description", dataType: "varchar(1000)") @default(value: "")
+  kind: String! @col(name: "kind", dataType: "varchar(16)") @default(value: "expense")
+  createdAt: Timestamp! @col(name: "created_at") @default(sql: "now()")
+  workspaceId: UUID! @col(name: "workspace_id")
+  createdByUserId: UUID! @col(name: "created_by_user_id")
+  categorySource: String! @col(name: "category_source", dataType: "varchar(20)") @default(value: "manual")
+  importKey: String @col(name: "import_key", dataType: "varchar(64)") @unique(indexName: "uq_transaction_import_key")
+}
+
+type Budget @table(name: "budgets") @unique(fields: ["workspaceId", "categoryId", "month", "currency"], indexName: "budgets_workspace_id_category_id_month_currency_key") {
+  id: UUID! @col(name: "id")
+  workspaceId: UUID! @col(name: "workspace_id")
+  categoryId: UUID! @col(name: "category_id")
+  month: String! @col(name: "month", dataType: "varchar(7)")
+  currency: String! @col(name: "currency", dataType: "varchar(3)")
+  amount: Float! @col(name: "amount", dataType: "numeric(14,2)")
+}
+
+type MerchantRule @table(name: "merchant_rules") @unique(fields: ["workspaceId", "merchant"], indexName: "merchant_rules_workspace_id_merchant_key") {
+  id: UUID! @col(name: "id")
+  workspaceId: UUID! @col(name: "workspace_id")
+  merchant: String! @col(name: "merchant", dataType: "varchar(200)")
+  categoryId: UUID! @col(name: "category_id")
+}
+
+type LoginSession @table(name: "login_sessions") {
+  id: UUID! @col(name: "id")
+  userId: UUID! @col(name: "user_id")
+  expiresAt: Timestamp! @col(name: "expires_at")
+}
+
+type AccountToken @table(name: "account_tokens") @index(fields: ["userId", "purpose"], name: "ix_account_tokens_user_purpose") {
+  id: UUID! @col(name: "id")
+  userId: UUID! @col(name: "user_id")
+  tokenHash: String! @col(name: "token_hash", dataType: "varchar(64)") @unique(indexName: "account_tokens_token_hash_key")
+  purpose: String! @col(name: "purpose", dataType: "varchar(20)")
+  expiresAt: Timestamp! @col(name: "expires_at")
+  consumedAt: Timestamp @col(name: "consumed_at")
+  createdAt: Timestamp! @col(name: "created_at") @default(sql: "now()")
+}
+
+type RecurringTransaction @table(name: "recurring_transactions") @index(fields: ["workspaceId", "active", "nextDue"], name: "ix_recurring_workspace_due") {
+  id: UUID! @col(name: "id")
+  workspaceId: UUID! @col(name: "workspace_id")
+  createdByUserId: UUID! @col(name: "created_by_user_id")
+  categoryId: UUID @col(name: "category_id")
+  amount: Float! @col(name: "amount", dataType: "numeric(14,2)")
+  currency: String! @col(name: "currency", dataType: "varchar(3)")
+  merchant: String! @col(name: "merchant", dataType: "varchar(200)")
+  description: String! @col(name: "description", dataType: "varchar(1000)") @default(value: "")
+  kind: String! @col(name: "kind", dataType: "varchar(16)")
+  cadence: String! @col(name: "cadence", dataType: "varchar(8)")
+  nextDue: Date! @col(name: "next_due")
+  endDate: Date @col(name: "end_date")
+  anchorDay: Int! @col(name: "anchor_day")
+  active: Boolean! @col(name: "active") @default(value: true)
+  createdAt: Timestamp! @col(name: "created_at") @default(sql: "now()")
+}
+
+type ClientState @table(name: "client_state", key: ["userId", "scope"]) {
+  userId: UUID! @col(name: "user_id")
+  scope: String! @col(name: "scope", dataType: "varchar(200)")
+  payload: String! @col(name: "payload", dataType: "text")
+}

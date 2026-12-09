@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Numeric,
+    PrimaryKeyConstraint,
     String,
     UniqueConstraint,
     func,
@@ -38,6 +39,7 @@ class User(Base):
         String(255),
         nullable=False,
     )
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     currency: Mapped[str] = mapped_column(
         String(3),
         default="INR",
@@ -199,6 +201,17 @@ class Category(Base):
     name: Mapped[str] = mapped_column(String(80), nullable=False)
 
 
+class CategoryFavorite(Base):
+    __tablename__ = "category_favorites"
+    __table_args__ = (
+        PrimaryKeyConstraint("user_id", "workspace_id", "category_id"),
+        ForeignKeyConstraint(["category_id", "workspace_id"], ["categories.id", "categories.workspace_id"], ondelete="CASCADE"),
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    category_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+
+
 class Transaction(Base):
     category_source: Mapped[str] = mapped_column(String(20), default="manual", server_default="manual")
     import_key: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
@@ -290,3 +303,49 @@ class LoginSession(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+class AccountToken(Base):
+    __tablename__ = "account_tokens"
+    __table_args__ = (
+        CheckConstraint("purpose IN ('verify_email','reset_password')", name="valid_account_token_purpose"),
+        Index("ix_account_tokens_user_purpose", "user_id", "purpose"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    purpose: Mapped[str] = mapped_column(String(20), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+class RecurringTransaction(Base):
+    __tablename__ = "recurring_transactions"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="positive_recurring_amount"),
+        CheckConstraint("kind IN ('expense','income','refund','transfer')", name="valid_recurring_kind"),
+        CheckConstraint("cadence IN ('weekly','monthly')", name="valid_recurring_cadence"),
+        CheckConstraint("anchor_day BETWEEN 1 AND 31", name="valid_recurring_anchor_day"),
+        ForeignKeyConstraint(["category_id", "workspace_id"], ["categories.id", "categories.workspace_id"]),
+        Index("ix_recurring_workspace_due", "workspace_id", "active", "next_due"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    category_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    merchant: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(String(1000), default="", nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    cadence: Mapped[str] = mapped_column(String(8), nullable=False)
+    next_due: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    anchor_day: Mapped[int] = mapped_column(nullable=False)
+    active: Mapped[bool] = mapped_column(default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+class ClientState(Base):
+    __tablename__ = 'client_state'
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(200), primary_key=True)
+    payload: Mapped[str] = mapped_column(String(), nullable=False)

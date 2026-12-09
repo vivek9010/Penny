@@ -1,9 +1,10 @@
-import os
-from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase
+
+from .firestore_store import FirestoreSession, get_firestore_client
 
 class Base(DeclarativeBase):
     pass
 
-database_url = os.getenv("DATABASE_URL")
-engine = create_engine(database_url, pool_pre_ping=True, connect_args={"connect_timeout": 3}) if database_url else None
+engine = None
+
+__all__ = ["Base", "FirestoreSession", "get_firestore_client", "engine"]

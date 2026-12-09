@@ -10,5 +10,10 @@ __pycache__/
 work/
 *.sql
 *.dump
+*-firebase-adminsdk-*.json
+dataconnect/.dataconnect/
+dataconnect-debug.log
+pglite-debug.log
+frontend/public/_redirects
 .env.*
 !.env.example

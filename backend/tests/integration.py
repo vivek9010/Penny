@@ -1,5 +1,6 @@
 """Run inside API container. Creates and removes an isolated PostgreSQL database."""
 import http.cookiejar
+import base64
 import json
 import os
 import subprocess
@@ -59,6 +60,21 @@ try:
     assert summary['net_spent']=='90.10' and summary['balance']=='409.90',summary
     a.call(f'/workspaces/{w}/budgets','PUT',{'category_id':cid,'month':'2026-10','currency':'INR','amount':'200'})
     assert a.call(f'/workspaces/{w}/summary?month=2026-10&currency=INR')['budgets'][0]['spent']=='90.10'
+    # Recurring schedules create ledger entries only when explicitly requested.
+    recurring={'merchant':'Synthetic monthly plan','description':'Fixed monthly test','amount':'25.00','currency':'INR','kind':'expense','category_id':cid,'cadence':'monthly','next_due':'2024-01-31','end_date':'2024-04-30'}
+    schedule=a.call(f'/workspaces/{w}/recurrences','POST',recurring,201)
+    assert schedule['active'] and schedule['next_due']=='2024-01-31'
+    generated=a.call(f'/workspaces/{w}/recurrences/generate','POST',{})
+    assert generated=={'generated':4,'still_due':0},generated
+    assert a.call(f'/workspaces/{w}/recurrences/generate','POST',{})['generated']==0
+    feb=a.call(f'/workspaces/{w}/transactions?month=2024-02&currency=INR')
+    assert any(t['merchant']=='Synthetic monthly plan' and t['date']=='2024-02-29' for t in feb['items']),feb
+    assert not next(r for r in a.call(f'/workspaces/{w}/recurrences') if r['id']==schedule['id'])['active']
+    a.call(f'/workspaces/{w}/recurrences/{schedule["id"]}','PATCH',{'active':True},409)
+    # The receipt endpoint validates payloads before making any provider call.
+    malformed_image=base64.b64encode(b'not an image'*4).decode()
+    a.call(f'/workspaces/{w}/receipts/extract','POST',{'mime_type':'image/png','image_base64':malformed_image},422)
+    b.call(f'/workspaces/{w}/receipts/extract','POST',{'mime_type':'image/png','image_base64':malformed_image},404)
     rule=a.call(f'/workspaces/{w}/categorize','POST',{'merchant':'Synthetic cafe','description':'Lunch'})
     assert rule['source']=='rule'
     # Actual Groq inference uses synthetic data only.
@@ -74,10 +90,24 @@ try:
     a.call(f'/workspaces/{w}/import/commit','POST',invalid,422)
     export=a.call(f'/workspaces/{w}/export?month=2026-10&currency=INR');assert 'Synthetic import' in export
     token=a.call(f'/workspaces/{w}/invitations','POST',{'email':'viewer@example.com','role':'viewer'})['token']
+    cancelled=a.call(f'/workspaces/{w}/invitations','POST',{'email':'cancel@example.com','role':'member'})['token']
+    pending=a.call(f'/workspaces/{w}/invitations')
+    cancelled_id=next(i['id'] for i in pending if i['email']=='cancel@example.com')
+    a.call(f'/workspaces/{w}/invitations/{cancelled_id}','DELETE')
+    assert all(i['email']!='cancel@example.com' for i in a.call(f'/workspaces/{w}/invitations'))
+    a.call(f'/workspaces/{w}/invitations/{cancelled_id}','DELETE',expected=404)
     b.call('/invitations/accept','POST',{'token':token})
     b.call(f'/workspaces/{w}/summary?month=2026-10&currency=INR')
+    b.call(f'/workspaces/{w}/recurrences','POST',{**recurring,'merchant':'Viewer schedule'},403)
+    b.call(f'/workspaces/{w}/receipts/extract','POST',{'mime_type':'image/png','image_base64':malformed_image},403)
     b.call(f'/workspaces/{w}/transactions','POST',tx,403)
     b.call('/invitations/accept','POST',{'token':token},400)
+    people=a.call(f'/workspaces/{w}/members')
+    owner_membership=next(m['id'] for m in people if m['role']=='owner')
+    viewer_membership=next(m['id'] for m in people if m['role']=='viewer')
+    a.call(f'/workspaces/{w}/members/{owner_membership}','DELETE',expected=409)
+    a.call(f'/workspaces/{w}/members/{viewer_membership}','DELETE')
+    b.call(f'/workspaces/{w}/summary?month=2026-10&currency=INR',expected=404)
     a.call(f'/workspaces/{w}/transactions/{t["id"]}','PUT',{**tx,'amount':'55.55'})
     a.call(f'/workspaces/{w}/transactions/{t["id"]}','DELETE')
     a.call('/auth/logout','POST',{})
