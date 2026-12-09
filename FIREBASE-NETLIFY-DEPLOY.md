@@ -29,7 +29,7 @@ To deploy:
 1. Connect this repository to Render and create the service from `render.yaml`. It uses the native Python runtime and the free plan; it does not build or run Docker.
 2. In the Render API service settings, add the supplied Firebase Admin JSON as a secret file named `firebase-adminsdk.json`. Never commit it or expose it as a frontend variable.
 3. Set `ALLOWED_ORIGINS` and `APP_BASE_URL` to the Netlify site's exact HTTPS origin. Keep `COOKIE_SECURE=true`. Add an SMTP provider only if production password-reset emails are needed; without SMTP, recovery mail is disabled.
-4. Connect the repository to Netlify. Set `PENNY_API_ORIGIN` to the HTTPS Render service URL (no trailing slash). Netlify's build creates its `/api/*` proxy without editing tracked config.
+4. Connect the repository to Netlify. The build defaults `PENNY_API_ORIGIN` to `https://penny-firestore-api.onrender.com`, matching the Render service name in `render.yaml`. If Render assigns a different URL, set `PENNY_API_ORIGIN` in Netlify's environment variables to that HTTPS URL (no trailing slash). Netlify's build creates its `/api/*` proxy.
 5. After deploy, test registration, login, a transaction write/read, and logout from the Netlify domain. Check Render's health endpoint and Firebase Firestore Usage.
 
 The source is pushed to the configured GitHub repository. Neither a Netlify site URL nor a Render API URL is present in this checkout, so a public deployment has not been created. No Cloud Run, Cloud SQL, Data Connect, or paid Firebase resources are part of this setup.

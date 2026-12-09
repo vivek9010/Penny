@@ -1,8 +1,9 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 
-const apiOrigin = process.env.PENNY_API_ORIGIN?.trim().replace(/\/$/, '');
-if (!apiOrigin || !/^https:\/\//i.test(apiOrigin)) {
-  throw new Error('Set PENNY_API_ORIGIN to the HTTPS URL of the Penny API service.');
+const defaultApiOrigin = 'https://penny-firestore-api.onrender.com';
+const apiOrigin = (process.env.PENNY_API_ORIGIN || defaultApiOrigin).trim().replace(/\/$/, '');
+if (!/^https:\/\//i.test(apiOrigin)) {
+  throw new Error('PENNY_API_ORIGIN must be an HTTPS URL.');
 }
 
 const publicDir = new URL('../public/', import.meta.url);
