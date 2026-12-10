@@ -92,4 +92,5 @@ aside{height:100vh;height:100dvh;overflow-y:auto;box-sizing:border-box}.sidebar-
 .assistant-messages{min-height:0;overflow:auto;flex:1}
 .assistant-composer{flex-shrink:0}
 button,input,select,textarea{font-size:inherit}
+.auth-password-input{position:relative;display:flex;align-items:center;margin-top:7px}.auth-password-input input{margin-top:0;padding-right:42px}.password-visibility{position:absolute;right:7px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:#7b8a7c;cursor:pointer}.password-visibility:hover{background:#eef3eb;color:#315b43}.auth-password-input input:focus{outline-offset:1px}
 @media(max-width:780px){.settings-grid,.analytics-grid,.lower,.form-grid{grid-template-columns:1fr}.modal{max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overflow:auto}.assistant-drawer{width:100%;max-width:100%;height:100dvh}.panel-title{flex-wrap:wrap;gap:12px}input,select,textarea{font-size:16px}.status-row{gap:12px;overflow-wrap:anywhere}}

@@ -9,9 +9,15 @@ A full-stack expense tracker with Firebase Cloud Firestore persistence, workspac
 3. Open http://127.0.0.1:8080.
 4. Create a new account (10+ character password). Firestore was reset at the user's request; no old Firebase accounts or financial records remain there.
 
-Registration is immediate: create an account and Penny signs you in without an email step. Password recovery uses email. For local development, Compose runs Mailpit as a local-only email catcher: reset messages appear at http://127.0.0.1:8025 and are not delivered to real mailboxes. For real email delivery, replace the Mailpit values in `.env` with your provider's SMTP host, port, username, password, sender address, and TLS setting; keep credentials out of frontend code. `APP_BASE_URL` must match the address users open. Restart the API with `docker compose up -d --force-recreate api` after changing `.env`.
+New signups require email verification before Penny creates the user and personal workspace. The Netlify-hosted auth flow sends one-time codes; local Docker auth still uses the FastAPI development flow and Mailpit setup described below. For local email delivery, Compose runs Mailpit as a local-only email catcher at http://127.0.0.1:8025; messages are not delivered to real mailboxes. `APP_BASE_URL` must match the address users open. Restart the API with `docker compose up -d --force-recreate api` after changing `.env`.
 
 There is no default shared login. Registration creates your personal workspace and standard categories atomically. Previously created workspaces with no categories remain unchanged; add categories in Settings.
+
+## Netlify email verification and recovery
+
+The Netlify API sends one-time signup and password-reset codes through SMTP. For the current Gmail sender, configure `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USERNAME=penny.expense@gmail.com`, `SMTP_PASSWORD` as a Google App Password, and `PENNY_FROM_EMAIL=Penny <penny.expense@gmail.com>`. In Netlify, store the password as a secret scoped to Functions and Production. Keep all mail credentials out of Git and frontend variables. New signups are only written to Firestore after the email code is verified; codes expire after 10 minutes and have resend/attempt limits.
+
+Deploys also need the existing `FIREBASE_SERVICE_ACCOUNT_JSON` and `JWT_SECRET` function secrets. After adding or changing function secrets, redeploy the production branch from Netlify.
 
 The app runs through Docker: web (8080) and FastAPI (8000). All active app reads and writes use Firestore in project `expense-tracker-dbf30`; PostgreSQL is not on the default startup path. Its old local volume is preserved as an optional rollback copy and can be started with `docker compose --profile legacy-db up -d db`. For frontend development, `cd frontend` then `corepack pnpm dev` serves port 5173 against the API.
 

@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import argon2 from 'argon2';
+import nodemailer from 'nodemailer';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { SignJWT, jwtVerify } from 'jose';
@@ -44,6 +45,68 @@ function amount(value) { return Number(value || 0); }
 function dec(value) { return amount(value).toFixed(2).replace(/\.00$/, ''); }
 function monthOf(value) { return String(value || '').slice(0, 7); }
 function validEmail(value) { return typeof value === 'string' && value.length <= 320 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value); }
+function strongPassword(value) { return typeof value === 'string' && value.length >= 10 && value.length <= 128 && /[A-Z]/.test(value) && /[0-9]/.test(value) && /[^A-Za-z0-9]/.test(value); }
+function codeDocumentId(purpose, email) { return createHash('sha256').update(`${purpose}:${email}`).digest('hex'); }
+function codeDigest(purpose, email, code) { return createHmac('sha256', process.env.JWT_SECRET || '').update(`${purpose}:${email}:${code}`).digest('hex'); }
+function safeDigestEqual(a, b) { const left = Buffer.from(String(a || ''), 'hex'); const right = Buffer.from(String(b || ''), 'hex'); return left.length === right.length && left.length > 0 && timingSafeEqual(left, right); }
+function configuredMail() { return !!(process.env.SMTP_HOST && process.env.SMTP_USERNAME && process.env.SMTP_PASSWORD && process.env.PENNY_FROM_EMAIL); }
+async function sendAuthCode(email, purpose, code) {
+  if (!configuredMail()) throw new Error('Email delivery is not configured');
+  const isSignup = purpose === 'signup';
+  const subject = isSignup ? 'Your Penny verification code' : 'Your Penny password reset code';
+  const heading = isSignup ? 'Verify your email' : 'Reset your Penny password';
+  const text = `${heading}\n\nYour code is ${code}. It expires in 10 minutes. If you did not request this, you can ignore this email.`;
+  const html = `<div style="font-family:Arial,sans-serif;color:#173f32"><h2>${heading}</h2><p>Enter this code in Penny:</p><p style="font-size:30px;font-weight:bold;letter-spacing:8px">${code}</p><p>This code expires in 10 minutes. If you did not request this, you can ignore this email.</p></div>`;
+  const port = Number(process.env.SMTP_PORT || 465);
+  const transport = nodemailer.createTransport({ host: process.env.SMTP_HOST, port, secure: String(process.env.SMTP_SECURE || (port === 465)).toLowerCase() === 'true', auth: { user: process.env.SMTP_USERNAME, pass: process.env.SMTP_PASSWORD }, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000 });
+  try { await transport.sendMail({ from: process.env.PENNY_FROM_EMAIL, to: email, subject, text, html }); }
+  finally { transport.close(); }
+}
+async function issueAuthCode(store, purpose, email, fields = {}) {
+  const expired = await store.collection('auth_codes').where('expires_at', '<=', new Date()).limit(100).get();
+  if (!expired.empty) { const cleanup = store.batch(); expired.docs.forEach(doc => cleanup.delete(doc.ref)); await cleanup.commit(); }
+  const ref = store.collection('auth_codes').doc(codeDocumentId(purpose, email));
+  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+  const now = Date.now();
+  await store.runTransaction(async tx => {
+    const snap = await tx.get(ref), old = snap.exists ? snap.data() : {};
+    const lastSent = old.last_sent_at?.toDate?.().getTime?.() || 0;
+    if (lastSent && now - lastSent < 60_000) throw new Error('OTP_COOLDOWN');
+    const windowStarted = old.window_started_at?.toDate?.().getTime?.() || 0;
+    const sendCount = windowStarted && now - windowStarted < 60 * 60_000 ? Number(old.send_count || 0) : 0;
+    if (sendCount >= 5) throw new Error('OTP_RATE_LIMIT');
+    tx.set(ref, { purpose, email, code_hash: codeDigest(purpose, email, code), expires_at: new Date(now + 10 * 60_000), attempts: 0, last_sent_at: new Date(now), window_started_at: windowStarted && now - windowStarted < 60 * 60_000 ? new Date(windowStarted) : new Date(now), send_count: sendCount + 1, ...fields });
+  });
+  try { await sendAuthCode(email, purpose, code); }
+  catch (error) { await ref.update({ code_hash: '', send_failed: true }); throw error; }
+}
+async function consumeAuthCode(store, purpose, email, code) {
+  const ref = store.collection('auth_codes').doc(codeDocumentId(purpose, email));
+  return store.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return { ok: false, reason: 'invalid' };
+    const challenge = snap.data(), expiry = challenge.expires_at?.toDate?.().getTime?.() || 0;
+    if (!expiry || expiry <= Date.now() || Number(challenge.attempts || 0) >= 5) { tx.delete(ref); return { ok: false, reason: 'expired' }; }
+    if (!safeDigestEqual(challenge.code_hash, codeDigest(purpose, email, code))) {
+      tx.update(ref, { attempts: Number(challenge.attempts || 0) + 1 });
+      return { ok: false, reason: 'invalid' };
+    }
+    tx.delete(ref);
+    return { ok: true, challenge };
+  });
+}
+async function createAccount(store, email, currency, passwordHash) {
+  const existing = await store.collection('users').where('email', '==', email).limit(1).get();
+  if (!existing.empty) return null;
+  const person = { id: randomUUID(), email, password_hash: passwordHash, currency, email_verified_at: new Date() };
+  const wid = randomUUID(), batch = store.batch();
+  batch.set(store.collection('users').doc(person.id), person);
+  batch.set(store.collection('workspaces').doc(wid), { id: wid, name: 'Personal workspace', workspace_type: 'personal', created_by_user_id: person.id, created_at: FieldValue.serverTimestamp() });
+  const mid = randomUUID(); batch.set(store.collection('workspace_memberships').doc(mid), { id: mid, workspace_id: wid, user_id: person.id, role: 'owner', joined_at: FieldValue.serverTimestamp() });
+  for (const name of workspaceCategories.personal) { const cid = randomUUID(); batch.set(store.collection('categories').doc(cid), { id: cid, workspace_id: wid, created_by_user_id: person.id, name }); }
+  await batch.commit();
+  return person;
+}
 function limitAuth(request) {
   const key = `auth:${request.headers.get('x-nf-client-connection-ip') || 'unknown'}`;
   const now = Date.now();
@@ -131,24 +194,76 @@ export default async (request) => {
     }
     if (path === '/api/ai/status' && method === 'GET') return response({ configured: !!process.env.GROQ_API_KEY, model: 'llama-3.3-70b-versatile', receipt_model: 'llama-4-scout-17b-16e-instruct' });
 
-    if (path === '/api/auth/register' && method === 'POST') {
+    if (path === '/api/auth/register/start' && method === 'POST') {
       if (!limitAuth(request)) return fail(429, 'Too many requests. Please wait and retry.');
-      const email = String(data.email || '').trim().toLowerCase();
-      const password = String(data.password || '');
-      const currency = data.currency || 'INR';
-      if (!validEmail(email) || password.length < 10 || password.length > 128 || !currencyCodes.has(currency)) return fail(422, 'Enter a valid email, a password of at least 10 characters, and a supported currency');
+      if (!configuredMail()) return fail(503, 'Email verification is not configured yet.');
+      const email = String(data.email || '').trim().toLowerCase(), password = String(data.password || ''), currency = data.currency || 'INR';
+      if (!validEmail(email) || !strongPassword(password) || !currencyCodes.has(currency)) return fail(422, 'Use a valid email and a password of at least 10 characters with an uppercase letter, a number, and a special character.');
       const existing = await store.collection('users').where('email', '==', email).limit(1).get();
       if (!existing.empty) return fail(409, 'An account with this email already exists');
-      const person = { id: randomUUID(), email, password_hash: await argon2.hash(password), currency, email_verified_at: null };
-      const wid = randomUUID();
-      const batch = store.batch();
-      batch.set(store.collection('users').doc(person.id), person);
-      batch.set(store.collection('workspaces').doc(wid), { id: wid, name: 'Personal workspace', workspace_type: 'personal', created_by_user_id: person.id, created_at: FieldValue.serverTimestamp() });
-      const mid = randomUUID(); batch.set(store.collection('workspace_memberships').doc(mid), { id: mid, workspace_id: wid, user_id: person.id, role: 'owner', joined_at: FieldValue.serverTimestamp() });
-      for (const name of workspaceCategories.personal) { const cid = randomUUID(); batch.set(store.collection('categories').doc(cid), { id: cid, workspace_id: wid, created_by_user_id: person.id, name }); }
-      await batch.commit();
+      await issueAuthCode(store, 'signup', email, { password_hash: await argon2.hash(password), currency });
+      return response({ ok: true, expires_in: 600 }, 202);
+    }
+    if (path === '/api/auth/register/resend' && method === 'POST') {
+      if (!limitAuth(request)) return fail(429, 'Too many requests. Please wait and retry.');
+      if (!configuredMail()) return fail(503, 'Email verification is not configured yet.');
+      const email = String(data.email || '').trim().toLowerCase();
+      if (!validEmail(email)) return fail(422, 'Enter a valid email address');
+      const ref = store.collection('auth_codes').doc(codeDocumentId('signup', email)), old = await ref.get();
+      if (!old.exists || !old.data().password_hash) return fail(400, 'Start sign-up again to request a new code');
+      await issueAuthCode(store, 'signup', email, { password_hash: old.data().password_hash, currency: old.data().currency || 'INR' });
+      return response({ ok: true, expires_in: 600 }, 202);
+    }
+    if (path === '/api/auth/register/verify' && method === 'POST') {
+      if (!limitAuth(request)) return fail(429, 'Too many requests. Please wait and retry.');
+      const email = String(data.email || '').trim().toLowerCase(), code = String(data.code || '');
+      if (!validEmail(email) || !/^\d{6}$/.test(code)) return fail(422, 'Enter the six-digit code sent to your email');
+      const result = await consumeAuthCode(store, 'signup', email, code);
+      if (!result.ok || !result.challenge.password_hash) return fail(400, 'That code is invalid or expired. Request a new one and try again.');
+      const person = await createAccount(store, email, result.challenge.currency || 'INR', result.challenge.password_hash);
+      if (!person) return fail(409, 'An account with this email already exists');
       const token = await issueSession(person);
       return response(personJson(person), 201, { 'Set-Cookie': cookie(token) });
+    }
+    if (path === '/api/auth/forgot-password/start' && method === 'POST') {
+      if (!limitAuth(request)) return fail(429, 'Too many requests. Please wait and retry.');
+      if (!configuredMail()) return fail(503, 'Email codes are not configured yet.');
+      const email = String(data.email || '').trim().toLowerCase();
+      if (!validEmail(email)) return fail(422, 'Enter a valid email address');
+      const found = await store.collection('users').where('email', '==', email).limit(1).get();
+      if (!found.empty) {
+        try { await issueAuthCode(store, 'reset', email); }
+        catch (error) { if (!['OTP_COOLDOWN', 'OTP_RATE_LIMIT'].includes(error?.message)) throw error; }
+      }
+      return response({ ok: true, expires_in: 600 }, 202);
+    }
+    if (path === '/api/auth/forgot-password/resend' && method === 'POST') {
+      if (!limitAuth(request)) return fail(429, 'Too many requests. Please wait and retry.');
+      if (!configuredMail()) return fail(503, 'Email codes are not configured yet.');
+      const email = String(data.email || '').trim().toLowerCase();
+      if (!validEmail(email)) return fail(422, 'Enter a valid email address');
+      const found = await store.collection('users').where('email', '==', email).limit(1).get();
+      const pending = await store.collection('auth_codes').doc(codeDocumentId('reset', email)).get();
+      if (!found.empty && pending.exists) {
+        try { await issueAuthCode(store, 'reset', email); }
+        catch (error) { if (!['OTP_COOLDOWN', 'OTP_RATE_LIMIT'].includes(error?.message)) throw error; }
+      }
+      return response({ ok: true, expires_in: 600 }, 202);
+    }
+    if (path === '/api/auth/forgot-password/verify' && method === 'POST') {
+      if (!limitAuth(request)) return fail(429, 'Too many requests. Please wait and retry.');
+      const email = String(data.email || '').trim().toLowerCase(), code = String(data.code || ''), password = String(data.password || '');
+      if (!validEmail(email) || !/^\d{6}$/.test(code)) return fail(422, 'Enter a valid email and the six-digit code');
+      if (!strongPassword(password)) return fail(422, 'Use at least 10 characters with an uppercase letter, a number, and a special character.');
+      const result = await consumeAuthCode(store, 'reset', email, code);
+      if (!result.ok) return fail(400, 'That code is invalid or expired. Request a new one and try again.');
+      const found = await store.collection('users').where('email', '==', email).limit(1).get();
+      if (found.empty) return fail(400, 'That code is invalid or expired. Request a new one and try again.');
+      const userRef = found.docs[0].ref;
+      await userRef.update({ password_hash: await argon2.hash(password) });
+      const sessions = await store.collection('login_sessions').where('user_id', '==', userRef.id).get();
+      const batch = store.batch(); sessions.docs.forEach(session => batch.delete(session.ref)); await batch.commit();
+      return response({ ok: true });
     }
     if (path === '/api/auth/login' && method === 'POST') {
       if (!limitAuth(request)) return fail(429, 'Too many requests. Please wait and retry.');
@@ -177,6 +292,17 @@ export default async (request) => {
 
     const person = await signedIn(request);
     if (!person) return fail(401, 'Please sign in');
+    if (path === '/api/auth/change-password' && method === 'POST') {
+      const currentPassword = String(data.current_password || ''), newPassword = String(data.new_password || '');
+      if (!strongPassword(newPassword)) return fail(422, 'Use at least 10 characters with an uppercase letter, a number, and a special character.');
+      let okay = false;
+      try { if (person.password_hash) okay = await argon2.verify(person.password_hash, currentPassword); } catch { okay = false; }
+      if (!okay) return fail(401, 'Current password is incorrect');
+      await store.collection('users').doc(person.id).update({ password_hash: await argon2.hash(newPassword) });
+      const sessions = await store.collection('login_sessions').where('user_id', '==', person.id).get();
+      const batch = store.batch(); sessions.docs.forEach(session => batch.delete(session.ref)); await batch.commit();
+      return response({ ok: true }, 200, { 'Set-Cookie': cookie('', 0) });
+    }
     if (path === '/api/workspaces' && method === 'GET') {
       const links = await store.collection('workspace_memberships').where('user_id', '==', person.id).get();
       const rows = await Promise.all(links.docs.map(async doc => { const m = doc.data(); const w = await store.collection('workspaces').doc(m.workspace_id).get(); return w.exists ? { id: w.id, name: w.data().name, type: w.data().workspace_type, role: m.role } : null; }));
@@ -315,6 +441,9 @@ export default async (request) => {
     return fail(404, 'API route not found');
   } catch (error) {
     console.error('Penny API request failed:', error?.message || 'unknown error');
+    if (error?.message === 'OTP_COOLDOWN') return fail(429, 'Please wait 60 seconds before requesting another code.');
+    if (error?.message === 'OTP_RATE_LIMIT') return fail(429, 'Too many codes requested for this email. Try again later.');
+    if (error?.message === 'Email delivery is not configured') return fail(503, 'Email verification is not configured yet.');
     if (String(error?.message).includes('FIREBASE_SERVICE_ACCOUNT_JSON') || String(error?.message).includes('JWT_SECRET')) return fail(503, 'Penny API setup is incomplete. Configure its Netlify function secrets.');
     return fail(503, 'The server is temporarily unavailable. Wait a moment and try again.');
   }
