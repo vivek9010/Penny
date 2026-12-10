@@ -62,6 +62,31 @@ async function sendAuthCode(email, purpose, code) {
   try { await transport.sendMail({ from: process.env.PENNY_FROM_EMAIL, to: email, subject, text, html }); }
   finally { transport.close(); }
 }
+async function transcribeVoice(audio, mimeType, language) {
+  const key = process.env.GROQ_API_KEY || '';
+  if (!key) throw new Error('Voice transcription is not configured yet. Add GROQ_API_KEY to the Netlify function secrets.');
+  const allowed = {
+    'audio/webm': 'voice.webm', 'audio/ogg': 'voice.ogg', 'audio/mp4': 'voice.mp4',
+    'audio/mpeg': 'voice.mp3', 'audio/wav': 'voice.wav', 'audio/x-wav': 'voice.wav',
+  };
+  const filename = allowed[mimeType];
+  if (!filename) throw new Error('This browser audio format is unsupported. Type your question instead.');
+  const form = new FormData();
+  form.set('model', 'whisper-large-v3-turbo');
+  form.set('response_format', 'json');
+  form.set('language', language);
+  form.set('file', new Blob([audio], { type: mimeType }), filename);
+  const result = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+    method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form,
+    signal: AbortSignal.timeout(35_000),
+  });
+  if (result.status === 429) throw new Error('Groq free-tier limit reached. Wait a little and try again.');
+  if (result.status === 401 || result.status === 403) throw new Error('Groq rejected the API key or model access. Check the Netlify function secret.');
+  if (!result.ok) throw new Error('Penny could not transcribe that recording. Try again or type your question.');
+  const text = String((await result.json()).text || '').trim();
+  if (!text) throw new Error('No speech was detected. Try again or type your question.');
+  return text.slice(0, 1000);
+}
 async function issueAuthCode(store, purpose, email, fields = {}) {
   const expired = await store.collection('auth_codes').where('expires_at', '<=', new Date()).limit(100).get();
   if (!expired.empty) { const cleanup = store.batch(); expired.docs.forEach(doc => cleanup.delete(doc.ref)); await cleanup.commit(); }
@@ -183,7 +208,16 @@ export default async (request) => {
   if (['POST','PUT','PATCH'].includes(method)) {
     const contentLength = Number(request.headers.get('content-length') || 0);
     if (contentLength > 2_000_000) return fail(413, 'Request too large (2 MB maximum)');
-    try { data = await request.json(); } catch { return fail(400, 'Invalid JSON request'); }
+    if (path === '/api/ai/transcribe' && method === 'POST') {
+      const mimeType = (request.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
+      if (!mimeType.startsWith('audio/')) return fail(415, 'Send a supported audio recording.');
+      const audio = new Uint8Array(await request.arrayBuffer());
+      if (!audio.byteLength) return fail(422, 'No audio recording was received.');
+      if (audio.byteLength > 1_900_000) return fail(413, 'Recording is too large. Keep voice questions under 60 seconds.');
+      data = { audio, mimeType, language: ['en', 'gu', 'hi'].includes(url.searchParams.get('language')) ? url.searchParams.get('language') : 'en' };
+    } else {
+      try { data = await request.json(); } catch { return fail(400, `Invalid JSON request for ${method} ${path}`); }
+    }
   }
 
   try {
@@ -193,6 +227,13 @@ export default async (request) => {
       return response({ status: 'ok', database: 'connected', provider: 'firebase-firestore', version: 'netlify-functions' });
     }
     if (path === '/api/ai/status' && method === 'GET') return response({ configured: !!process.env.GROQ_API_KEY, model: 'llama-3.3-70b-versatile', receipt_model: 'llama-4-scout-17b-16e-instruct' });
+    if (path === '/api/ai/transcribe' && method === 'POST') {
+      if (!limitAuth(request)) return fail(429, 'Too many voice requests. Wait a little and try again.');
+      const person = await signedIn(request);
+      if (!person) return fail(401, 'Sign in again to use voice transcription.');
+      try { return response({ text: await transcribeVoice(data.audio, data.mimeType, data.language) }); }
+      catch (error) { return fail(503, error?.message || 'Penny could not transcribe that recording. Try again or type your question.'); }
+    }
 
     if (path === '/api/auth/register/start' && method === 'POST') {
       if (!limitAuth(request)) return fail(429, 'Too many requests. Please wait and retry.');
