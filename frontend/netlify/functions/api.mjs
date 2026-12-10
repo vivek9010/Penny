@@ -216,7 +216,10 @@ export default async (request) => {
       if (audio.byteLength > 1_900_000) return fail(413, 'Recording is too large. Keep voice questions under 60 seconds.');
       data = { audio, mimeType, language: ['en', 'gu', 'hi'].includes(url.searchParams.get('language')) ? url.searchParams.get('language') : 'en' };
     } else {
-      try { data = await request.json(); } catch { return fail(400, `Invalid JSON request for ${method} ${path}`); }
+      const rawBody = await request.text();
+      if (rawBody.trim()) {
+        try { data = JSON.parse(rawBody); } catch { return fail(400, `Invalid JSON request for ${method} ${path}`); }
+      }
     }
   }
 
